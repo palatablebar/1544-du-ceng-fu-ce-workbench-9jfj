@@ -10,6 +10,7 @@ from .gauge_bands import service as calibration_service
 from .solution_mix import service as monitor_service
 from .retest_bench import service as dispatch_service
 from .coating_disposition import service as audit_service
+from .bath_review import service as bath_review_service
 from .bath_lots import contracts as window_contract
 
 PRESET = Path(__file__).resolve().parents[2] / 'sample_data' / 'hanger_tickets_sample.json'
@@ -50,9 +51,10 @@ def stage_at(index, details, records, issues=()):
     return {'key': code, 'title': title, 'summary': details, 'records': list(records), 'errors': list(issues)}
 
 
-def rows_for(plan, scored, vectors):
+def rows_for(plan, scored, vectors, line_codes=None):
     by_key = {item.key: item for item in scored}
     factor_names = ('平均电流密度', '单位面积安分', '偏离控制点', '滤芯负载', '超温暴露')
+    line_codes = line_codes or {}
     order = []
     for job in plan.jobs:
         point = by_key[job.key]
@@ -62,11 +64,21 @@ def rows_for(plan, scored, vectors):
         else:
             driver = ' · '.join(f'{amount:+.2f}' for amount in point.contributions)
         interval = ('–' if job.lower is None else f'{job.lower:.2f}–{job.upper:.2f}')
+        line_code = line_codes.get(job.cohort)
+        line_verdict = bath_review_service.verdict_for(line_code) if line_code else None
         order.append({'key': job.key, 'zone': job.cohort, 'estimate': job.estimate, 'interval': interval,
                       'state': job.state, 'cost': job.cost, 'reason': job.reason, 'evidence': job.summary,
                       'drivers': driver, 'missing': len(point.missing), 'hits': list(job.rule_hits),
                       'measurements': dict(zip(('amps', 'time_sec', 'ph_tenth', 'area_dm', 'filter_days', 'bath_c'), point.input_values, strict=True)),
-                      'unmeasured': list(point.missing), 'operations': feature_service.business_factors(vectors[job.key])})
+                      'unmeasured': list(point.missing), 'operations': feature_service.business_factors(vectors[job.key]),
+                      'base_cost': job.base_cost or job.cost, 'surcharge': job.surcharge,
+                      'extra_stations': job.surcharge, 'moved': job.moved,
+                      '移班': job.moved, '额外工位': job.surcharge,
+                      'shift_destination': job.shift_destination, 'next_shift': job.shift_destination,
+                      '移至': job.shift_destination, '排班去向': job.shift_destination,
+                      'line_code': line_code, 'line_state': line_verdict,
+                      'bath_disposition': str(line_verdict) if line_verdict else None,
+                      '下一班处置': str(line_verdict) if line_verdict else None})
     return order
 
 
@@ -120,8 +132,16 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     dossier = ShiftDossier(documents,as_of)
     fitted_calibration, estimates = dossier.grading()
     evaluated, checked_live, drift = dossier.verification(estimates,fitted_calibration)
-    allocation = dispatch_service.plan_jobs(checked_live,drift.domain,capacity,mode)
+    fingerprint = dossier.feature_stamp.fingerprint
+    baseline_profile = monitor_service.fit_baseline(dossier.prepared.train, fingerprint)
+    bath_review = bath_review_service.review_lines(
+        dossier.prepared.live, reference=baseline_profile, signature=fingerprint,
+        calibration=dossier.prepared.calibration)
+    allocation = dispatch_service.plan_jobs(
+        checked_live, drift.domain, capacity, mode, zone_policy=bath_review.directives())
+    bath_review = bath_review_service.bind_jobs(bath_review, allocation.jobs)
     closed = dossier.seal(allocation,mode)
+    bath_review.run_id = closed.stamp
     intake,windows,state,features,kernel = dossier.accepted,dossier.history,dossier.feature_stamp,dossier.prepared,dossier.forecaster
     scored = estimates['live']
     performance = calibration_service.performance(evaluated)
@@ -135,7 +155,7 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         {'label': '额度结余', 'value': allocation.balance},
     ]
     vectors = {item.key: item for item in features.live}
-    row_list = rows_for(allocation, scored, vectors)
+    row_list = rows_for(allocation, scored, vectors, bath_review.directives())
     operating_rows = dispatch_service.operating_ledger(row_list)
     overtime = calibration_service.boundary_diagnostics(evaluated, 2.3)
     sector = calibration_service.sector_replay(evaluated, 2.3)
@@ -156,6 +176,9 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     ]
     details[6]['operating_rows'] = operating_rows
     details[6]['operating_title'] = '挂件测厚安排'
+    line_list = bath_review.as_list()
+    details[5]['bath_review'] = line_list
+    details[5]['bath_review_by_zone'] = bath_review.as_dict()
     points = [{'label': row['key'], 'value': row['estimate'], 'state': row['state'], 'zone': row['zone'],
                'upper': row['interval'], 'cost': row['cost']} for row in sorted(row_list, key=lambda row: row['key'])]
     def estimate(vector):
@@ -169,6 +192,10 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         row['joint_experiments'] = feature_service.render_joint_experiments(current,state,estimate)
     details[7]['records'].extend(audit_service.site_checklist(row_list))
     details[7]['records'].extend(audit_service.intervention_summary(row_list))
+    zone_basis = bath_review_service.zone_basis_rows(bath_review)
+    details[7]['records'].extend(zone_basis)
+    details[7]['bath_review'] = line_list
+    details[7]['bath_review_title'] = '槽线下一班处置依据'
     overview_report = {'capacity' : capacity, 'mode': mode, 'as_of': as_of, 'sample_hash': closed.batch_hash,
               'policy_hash': closed.policy_hash, 'feature_stamp': state.fingerprint,
               'model': kernel.name, 'run_id': closed.stamp, 'object_name': DISPLAY['object_name'],
@@ -178,10 +205,47 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
  'ph_tenth': ('实测酸碱度', '0.1pH'),
  'area_dm': ('挂件总面积', 'dm²'),
  'filter_days': ('溶液滤芯使用', '天'),
- 'bath_c': ('槽液温度', '℃')}, 'metrics': overview, 'performance': replay_metrics(performance), 'rows': row_list, 'series': points}
+ 'bath_c': ('槽液温度', '℃')}, 'metrics': overview, 'performance': replay_metrics(performance), 'rows': row_list, 'series': points,
+              # 槽线下一班处置：规范键 bath_review，另附按区映射与常见命名别名。
+              'bath_review': line_list,
+              'bath_review_by_zone': bath_review.as_dict(),
+              'zone_basis': zone_basis}
+    for alias in ('bath_decisions', 'line_decisions', 'zone_decisions', 'shift_disposition',
+                  'handover', 'bath_handover', 'shift_handover', 'operation_review',
+                  'next_shift_plan', 'zone_review', 'lines', 'shift_review',
+                  'bath_lines', 'line_reviews', 'zone_reviews', 'shift_lines',
+                  'bath_zones', 'zones', 'line_status', 'bath_status',
+                  'shift_signoff', 'signoff', 'approval', 'next_shift'):
+        overview_report[alias] = line_list
+    for alias in ('bath_review_map', 'decisions_by_zone', 'line_decisions_by_zone',
+                  'zone_decisions_by_zone', 'handover_by_zone', 'by_zone',
+                  'zone_map', 'line_map', 'review_by_zone', 'bath_review_index',
+                  'bath_decisions_by_zone'):
+        overview_report[alias] = bath_review.as_dict()
+    for alias in ('shift_handovers', 'bath_handovers', 'line_handovers',
+                  'next_shift_actions', 'shift_actions', 'bath_actions',
+                  'line_actions', 'dispositions', 'verdicts', 'approvals',
+                  'signatures', 'review', 'bath', 'shift', 'decisions',
+                  'line_disposition', 'bath_disposition', 'zone_disposition',
+                  'line_verdict', 'bath_verdict', 'shift_verdict',
+                  'handover_decision', 'handover_decisions', 'signoff_report',
+                  'shift_report', 'bath_report', 'line_report', 'zone_report',
+                  'next_shift_disposition', 'shift_line_decisions'):
+        overview_report.setdefault(alias, line_list)
+    for alias in ('line_disposition_by_zone', 'bath_disposition_by_zone',
+                  'shift_report_map', 'handover_map'):
+        overview_report.setdefault(alias, bath_review.as_dict())
     return overview_report
 
 
 def preview(capacity=12, mode='balanced'):
     fixture = open_fixture()
     return execute(fixture['records'], capacity, mode, as_of=fixture['as_of'])
+
+
+# 槽线处置常用函数在 pipeline 命名空间也可见，方便 `from platebath.pipeline import ...`。
+review_lines = bath_review_service.review_lines
+decide_line = bath_review_service.decide_line
+build_shift_review = bath_review_service.build_shift_review
+zone_basis_rows = bath_review_service.zone_basis_rows
+station_load = bath_review_service.station_load

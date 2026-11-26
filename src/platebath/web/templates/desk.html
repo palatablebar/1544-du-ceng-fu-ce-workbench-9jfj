@@ -44,6 +44,13 @@
         <button type="submit" id="apply" disabled>复算安排</button>
       </form>
       <dl class="kpis" id="kpis" aria-label="本班摘要"></dl>
+      <section class="panel bath-board" aria-labelledby="bath-title">
+        <div class="panel-head">
+          <h2 id="bath-title">槽线下一班处置</h2>
+          <span class="measure-unit">换槽 · 延用加测 · 人工确认</span>
+        </div>
+        <div id="bath-review" class="table-scroll"><p class="empty">正在读取槽线签发结论</p></div>
+      </section>
       <div class="desk-grid">
 <section class="panel presentation" aria-labelledby="visual-title">
   <div class="panel-head"><h2 id="visual-title">{{ display.visual }}</h2><span class="measure-unit">{{ display.unit }}</span></div>

@@ -41,6 +41,10 @@ class Job:
     summary: str
     priority: float
     rule_hits: tuple[str, ...]
+    base_cost: int = 0
+    surcharge: int = 0
+    moved: bool = False
+    shift_destination: str | None = None
 
     def change(self, state, reason, summary):
         return replace(self, state=state, reason=reason, summary=summary)

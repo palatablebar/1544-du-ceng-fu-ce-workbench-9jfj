@@ -63,3 +63,27 @@
 ### 挂件测厚安排
 
 按单位面积电流、面电荷和折温后酸碱度选测点。超流、老化槽液和小挂件的复测位置有区别，按槽汇总测厚仪需覆盖的点数。 在派发环节展开现场安排，或从关联单据回查实际读数。
+
+## 槽线下一班处置
+
+工作台按作业区（槽线）签发下一班处置，入口为 `platebath.bath_review`（`review_lines` / `decide_line`），结果挂在 `execute()`/`preview()` 响应的 `bath_review`（列表，可用 `bath_review['区名']` 取区）与 `bath_review_by_zone`（按区映射），每区带 `basis`/`依据` 明细。
+
+判定按以下顺序，全部依据冻结训练参考、成熟校准窗与当班量测，晚到实绩不进入计划：
+
+| 条件 | 处置码 | 中文签发 |
+|---|---|---|
+| `filter_days > 30`（严格超过，第 30 天不触发） | `CHANGE_BATH` | 换槽（分布平稳也不得续用） |
+| 区未登记，或缺成熟校准实绩（无成熟校准窗实绩） | `MANUAL_REVIEW` | 待人工确认 |
+| 同区 ≥ 2 项 Hellinger 分布偏移越过 `0.35` 告警线 | `CHANGE_BATH` | 换槽 |
+| 过半（严格 `2*超包络单 > 当班单`，正好一半不算）当班单 `excursions` 非空 | `CHANGE_BATH` | 换槽 |
+| 恰有 1 项分布偏移越线 | `EXTEND_RETEST` | 延用加测（延用并加密复测） |
+| 其余 | `CONTINUE` | 正常延用 |
+
+排班联动：
+
+- 换槽区非 `DENSITY_LIMIT` 挂具改排 `换槽后首班`（派单中转为不占本班额度的延后状态，见行内 `moved`/`shift_destination` 与区 `moved_keys`）；`DENSITY_LIMIT` 硬暂停优先，仍保持 `暂停`，列入 `suspended_keys`。
+- 延用加测区的复测单工位费 `+1`（`surcharge=1`，`cost=base_cost+surcharge`，基础工位仍为 `1+int(area_dm>=100)`），区结论见 `retest_keys`。
+- 结论只依赖单据多重集与排序后的分组，输入换序重算的 `run_id`、行与 `bath_review` 完全一致；给当班单补晚到 `result_day/outcome` 不改写结论。
+
+查询入口：`GET /api/platebath/bath-review`（全部区依据）、`GET /api/platebath/bath-review/<区名>`（单区），以及 `GET /api/platebath/stages/bath_review`。
+

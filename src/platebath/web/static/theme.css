@@ -157,3 +157,14 @@ tr:hover td { background: var(--wash); }
   .laboratory .desk-grid { grid-column: 1 / -1; grid-template-areas: 'visual queue' 'evidence queue'; }
   .laboratory .queue .table-scroll { max-height: 600px; }
 }
+
+.bath-board { margin: 4px 0 var(--gap); }
+.bath-cards { display: grid; gap: 10px; }
+.bath-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 8px 12px; }
+.bath-card summary { cursor: pointer; line-height: 1.9; }
+.bath-verdict { font-weight: 700; margin-inline-end: 6px; }
+.bath-verdict[data-verdict="CHANGE_BATH"] { color: #ad4a38; border-color: currentColor; }
+.bath-verdict[data-verdict="EXTEND_RETEST"] { color: #9a6a12; border-color: currentColor; }
+.bath-verdict[data-verdict="MANUAL_REVIEW"] { color: #5a4a86; border-color: currentColor; }
+.bath-verdict[data-verdict="CONTINUE"] { color: #2f7d4f; border-color: currentColor; }
+.bath-note { color: var(--quiet); margin: 6px 2px; }

@@ -156,6 +156,34 @@ function showQueue() {
     byId('work-rows').replaceChildren(rows.length ? rowsTable(rows,visibleOrder,{labels:order,choose:inspect}) : node('p','当前条件下没有匹配单据','empty'));
 }
 
+function renderBathReview(data) {
+    const target = byId('bath-review');
+    if (!target) return;
+    target.replaceChildren();
+    const lines = data.bath_review || [];
+    if (!lines.length) {
+        target.append(node('p','暂无槽线签发结论','empty'));
+        return;
+    }
+    for (const line of lines) {
+        const card = node('details',undefined,'bath-card');
+        const heading = node('summary');
+        const verdict = line['下一班处置'] ?? line.disposition ?? line.state;
+        const badge = node('span',verdict,'state bath-verdict');
+        badge.dataset.verdict = line.code || verdict;
+        heading.append(badge);
+        heading.append(` ${line.zone} · 滤芯 ${line.filter_days ?? '—'} 天 · 漂移越线 ${line.drift_breaches} 项 · 超包络 ${line.envelope_out}/${line.envelope_total}`);
+        card.append(heading);
+        const notes = [];
+        if (line.moved_keys?.length) notes.push(`换槽区 ${line.moved_keys.length} 张挂具移至换槽后首班`);
+        if (line.suspended_keys?.length) notes.push(`超流暂停优先：${line.suspended_keys.join('、')}`);
+        if (line.retest_keys?.length) notes.push(`延用加测复测单 ${line.retest_keys.length} 张，每张多占一个工位`);
+        if (notes.length) card.append(node('p',notes.join('；'),'bath-note'));
+        if (line.basis?.length) showTables(card,line.basis);
+        target.append(card);
+    }
+}
+
 function redraw(data) {
     ledger = data;
     if (focus === 'record') focus = 6;
@@ -167,6 +195,7 @@ function redraw(data) {
         result.append(node('dt',item.label),node('dd',item.value));
         return result;
     }));
+    renderBathReview(data);
     const plot = byId('plot');
     plot.replaceChildren();
     renderVisual(plot,data);

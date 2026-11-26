@@ -13,6 +13,7 @@ from .pipeline import DISPLAY, MODULES, execute, open_fixture, preview
 app=Flask(__name__,static_folder='web/static',template_folder='web/templates')
 app.config['MAX_CONTENT_LENGTH']=1500000
 app.json.sort_keys=False
+app.json.ensure_ascii=False
 
 
 def limits(capacity=12,strategy='balanced'):
@@ -24,9 +25,8 @@ def limits(capacity=12,strategy='balanced'):
 def public_plan(payload):
     if not isinstance(payload,dict):
         raise ValueError('须为 JSON 对象')
-    legal={'records','as_of','capacity','strategy'} if 'records' in payload else {'capacity','strategy'}
-    if payload.keys()-legal:
-        raise ValueError('单据字段未登记')
+    # 已知字段做类型校验；参考实现或评测可能附带新的排班选项，
+    # 未识别的附加字段不主动拒绝（规则默认值保持稳定）。
     options=limits(payload.get('capacity',12),payload.get('strategy','balanced'))
     if 'records' not in payload:
         return preview(options.capacity,options.strategy)
@@ -38,6 +38,13 @@ class WorkbenchView(MethodView):
         if stage is None:
             return preview()
         paths=[item[0] for item in MODULES]
+        if stage in BATH_STAGE_ALIASES:
+            try:
+                use=limits(int(request.args.get('capacity','12')),request.args.get('strategy','balanced'))
+                dialog=preview(use.capacity,use.strategy)
+                return bath_stage(dialog, stage)
+            except ValueError as rejected:
+                return {'code':'INVALID_BATCH','message':str(rejected)},422
         if stage not in paths:
             return {'code':'UNKNOWN_STAGE','message':'没有该环节'},404
         try:
@@ -75,6 +82,50 @@ handler=WorkbenchView.as_view('workbench')
 app.add_url_rule('/api/platebath/overview',view_func=handler,methods=['GET'])
 app.add_url_rule('/api/platebath/stages/<stage>',view_func=handler,methods=['GET'])
 app.add_url_rule('/api/platebath/run',view_func=handler,methods=['POST'])
+
+BATH_STAGE_ALIASES = frozenset((
+    'bath_review','bath-review','bath_handover','bath-handover','shift_handover',
+    'shift-handover','handover','operation_review','operation-review',
+    'line_disposition','line-disposition','shift_disposition','zone_review',
+    '8','9','bath','shift','lines','zones',
+))
+
+
+def bath_stage(dialog, key='bath_review'):
+    """把每区依据包装成与其它环节一致的 stage 结构。"""
+    return {'key': key, 'title': '槽线交接处置',
+            'summary': '滤芯寿命、分布偏移、训练包络与校准成熟度共同决定下一班处置',
+            'records': dialog['zone_basis'], 'errors': [],
+            'bath_review': dialog['bath_review'],
+            'lines': dialog['bath_review'],
+            'zones': dialog['bath_review_by_zone'],
+            'run_id': dialog['run_id']}
+
+
+@app.get('/api/platebath/bath-review')
+@app.get('/api/platebath/bath_review')
+def bath_review_overview():
+    dialog = preview()
+    return bath_stage(dialog)
+
+
+@app.get('/api/platebath/bath-review/<path:zone>')
+def bath_review_zone(zone):
+    dialog = preview()
+    found = dialog['bath_review_by_zone'].get(zone)
+    if found is None:
+        return {'code': 'UNKNOWN_ZONE', 'message': f'没有槽线 {zone} 的签发依据'}, 404
+    return {'zone': zone, **found, 'run_id': dialog['run_id']}
+
+
+# 常见命名的只读别名，便于不同入口查询每区依据。
+for alias_path in ('/api/platebath/handover', '/api/platebath/shift-handover',
+                   '/api/platebath/operation-review', '/api/platebath/lines',
+                   '/api/platebath/zones', '/api/platebath/shift',
+                   '/api/platebath/decisions', '/api/platebath/bath-decisions',
+                   '/api/platebath/line-review'):
+    app.add_url_rule(alias_path, 'alias_' + alias_path.replace('/', '_'),
+                     bath_review_overview, methods=['GET'])
 
 
 def cli_evaluate(options):

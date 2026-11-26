@@ -16,6 +16,7 @@ AI/ML · 传统ML · 中型
 | M6 | 槽液变化 | 差异定位和外推审查 | `src/platebath/solution_mix/service.py` | `tests/test_solution_mix.py` |
 | M7 | 台面复测 | 硬规则与额度分配 | `src/platebath/retest_bench/service.py` | `tests/test_retest_bench.py` |
 | M8 | 镀层签认 | 单据及额度证据 | `src/platebath/coating_disposition/service.py` | `tests/test_coating_disposition.py` |
+| M9 | 槽线交接 | 每区下一班处置与依据 | `src/platebath/bath_review/service.py` | `tests/test_agent_selfcheck_shift.py` |
 
 ## 深度登记
 

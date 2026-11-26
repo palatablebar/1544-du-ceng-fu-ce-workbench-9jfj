@@ -41,14 +41,14 @@ def confidence_weight(estimate, cutoff):
     return bounded / (1 + bounded)
 
 
-def recommend(assessment, attention, policy):
+def recommend(assessment, attention, policy, zone_policy=None):
     raw = assessment.raw
     data = measures(raw.input_values)
     estimate = assessment.estimate
     domain_codes = signals(data, estimate, raw.missing)
     level = confidence_weight(estimate, policy.trigger)
-    cost = expected_load(data)
-    if not isfinite(estimate) or not 1 <= cost <= 12:
+    base_cost = expected_load(data)
+    if not isfinite(estimate):
         raise ValueError('处置量不在有效范围')
     if domain_codes and domain_codes[0].hard:
         state = '暂停'
@@ -66,12 +66,34 @@ def recommend(assessment, attention, policy):
         state = '观察'
         reason = 'BELOW_TRIGGER'
         summary = '保留记录并等待下一次巡查'
+
+    # 槽线下一班处置对派单的约束：
+    # - 延用加测区的复测单多占一个工位；
+    # - 换槽区非超流暂停挂具改排“换槽后首班”，不占本班签发额度；
+    # - DENSITY_LIMIT 硬暂停优先于移班。
+    directive = (zone_policy or {}).get(raw.cohort)
+    surcharge = 1 if directive == 'EXTEND_RETEST' and state == '候选' else 0
+    cost = base_cost + surcharge
+    if not 1 <= cost <= 12:
+        raise ValueError('处置量不在有效范围')
+
+    moved = False
+    shift_destination = None
+    if directive == 'CHANGE_BATH' and not (state == '暂停' and reason == 'DENSITY_LIMIT'):
+        moved = True
+        shift_destination = '换槽后首班'
+        if state == '候选':
+            state = '候补'
+            reason = 'BATH_CHANGE_MOVE'
+            summary = '换槽区挂具移至换槽后首班'
+
     return Job(raw.key, raw.cohort, round(estimate, 4), assessment.lower, assessment.upper, cost,
-               state, reason, summary, round(level, 5), tuple(item.rule_id for item in domain_codes))
+               state, reason, summary, round(level, 5), tuple(item.rule_id for item in domain_codes),
+               base_cost, surcharge, moved, shift_destination)
 
 
-def allocate(assessments, attention, policy):
-    work = [WorkOrder(recommend(assessment, attention, policy), assessment) for assessment in assessments]
+def allocate(assessments, attention, policy, zone_policy=None):
+    work = [WorkOrder(recommend(assessment, attention, policy, zone_policy), assessment) for assessment in assessments]
     if len({item.job.key for item in work}) != len(work):
         raise ValueError('待处理单据编号重复')
     candidates = sorted((order for order in work if order.job.state == '候选'),
@@ -108,8 +130,8 @@ def allocate(assessments, attention, policy):
     return Plan(tuple(resolved), policy.capacity, remaining, tuple(sorted(used.items())))
 
 
-def plan_jobs(assessments, attention, capacity, mode='balanced'):
-    return allocate(assessments, frozenset(attention), Policy.select(capacity, mode))
+def plan_jobs(assessments, attention, capacity, mode='balanced', zone_policy=None):
+    return allocate(assessments, frozenset(attention), Policy.select(capacity, mode), zone_policy)
 
 
 def action_evidence(plan):
